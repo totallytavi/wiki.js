@@ -16,6 +16,9 @@ import { hooks } from './hooks.ts'
 import { icons } from './icons.ts'
 import { importer } from './import.ts'
 import { hedgedocImporter } from './importHedgedoc.ts'
+import { confluenceImporter } from './importConfluence.ts'
+import { dokuwikiImporter } from './importDokuwiki.ts'
+import { xwikiImporter } from './importXwiki.ts'
 import { jobs } from './jobs.ts'
 import { liveNotes } from './liveNotes.ts'
 import { locales } from './locales.ts'
@@ -69,6 +72,9 @@ export default {
   icons,
   importer,
   hedgedocImporter,
+  confluenceImporter,
+  dokuwikiImporter,
+  xwikiImporter,
   jobs,
   liveNotes,
   locales,

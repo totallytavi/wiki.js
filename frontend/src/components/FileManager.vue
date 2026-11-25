@@ -708,7 +708,7 @@
                             <w-item-section side>
                               <w-icon name="la:copy" color="teal" />
                             </w-item-section>
-                            <w-item-section>Duplicate...</w-item-section>
+                            <w-item-section>{{ t(`common.actions.duplicate`) }}...</w-item-section>
                           </w-item>
                           <!--
                           One entry for a page: its name and its place are picked in the same dialog
@@ -722,7 +722,7 @@
                             <w-item-section side>
                               <w-icon name="la:share" color="teal" />
                             </w-item-section>
-                            <w-item-section>Rename / Move Page...</w-item-section>
+                            <w-item-section>{{ t(`fileman.renameMovePage`) }}...</w-item-section>
                           </w-item>
                           <!--
                           One entry for a file too, and for a plainer reason than a page's: its name
@@ -736,7 +736,7 @@
                             <w-item-section side>
                               <w-icon name="la:share" color="teal" />
                             </w-item-section>
-                            <w-item-section>Rename / Move To...</w-item-section>
+                            <w-item-section>{{ t(`fileman.renameMoveTo`) }}...</w-item-section>
                           </w-item>
                           <!-- -> Folders, which are the only thing left with two entries: their name
                                 and their place are asked for in two different dialogs -->
@@ -745,13 +745,13 @@
                               <w-item-section side>
                                 <w-icon name="la:redo" color="teal" />
                               </w-item-section>
-                              <w-item-section>Rename...</w-item-section>
+                              <w-item-section>{{ t(`common.actions.rename`) }}...</w-item-section>
                             </w-item>
                             <w-item clickable @click="moveFolder(item.id)">
                               <w-item-section side>
                                 <w-icon name="la:arrow-right" color="teal" />
                               </w-item-section>
-                              <w-item-section>Move To...</w-item-section>
+                              <w-item-section>{{ t(`common.actions.moveTo`) }}...</w-item-section>
                             </w-item>
                           </template>
                           <w-item clickable @click="delItem(item)">
@@ -830,6 +830,7 @@ import { useMinWidth, useScreen } from '@/composables/screen'
 import { useDark } from '@/composables/dark'
 import { useDeletedPages } from '@/composables/deletedPages'
 
+import { useEditorStore } from '@/stores/editor'
 import { usePageStore } from '@/stores/page'
 import { useSiteStore } from '@/stores/site'
 import { useUserStore } from '@/stores/user'
@@ -861,6 +862,7 @@ const { restoreDeletedPage } = useDeletedPages()
 
 // STORES
 
+const editorStore = useEditorStore()
 const pageStore = usePageStore()
 const siteStore = useSiteStore()
 const userStore = useUserStore()
@@ -1394,6 +1396,8 @@ function insertItem(item) {
   if (!item) {
     item = state.fileList.find((f) => f.id === state.currentFileId)
   }
+  // -> The item's own folder rather than the one selected: a search lists matches from anywhere
+  editorStore.lastInsertFolder = { folderPath: item.folderPath ?? '', locale: state.locale }
   EVENT_BUS.emit('insertAsset', toRaw(item))
   close()
 }
@@ -2676,11 +2680,22 @@ onMounted(async () => {
 
   /*
     The folder whoever opened the manager asked for -- the Image Properties dialog asks for the one the
-    image is in -- and otherwise the folder of the page being viewed. Empty is the site root, which is
-    an answer of its own and not the same as not asking.
+    image is in. Otherwise, picking for an editor, the folder this editing session last inserted
+    from, in its locale; and failing that the folder of the page being viewed. Empty is the site
+    root, which is an answer of its own and not the same as not asking. A remembered folder that has
+    since gone needs no check: no node is found for it and the manager stays at the root.
   */
+  const lastInsert =
+    insertMode.value && siteStore.overlayOpts?.folderPath == null
+      ? editorStore.lastInsertFolder
+      : null
+  if (lastInsert) {
+    state.locale = lastInsert.locale
+  }
   const startPath =
-    siteStore.overlayOpts?.folderPath ?? pageStore.path.split('/').slice(0, -1).join('/')
+    siteStore.overlayOpts?.folderPath ??
+    lastInsert?.folderPath ??
+    pageStore.path.split('/').slice(0, -1).join('/')
   const startParts = startPath ? startPath.split('/') : []
 
   await loadTree({

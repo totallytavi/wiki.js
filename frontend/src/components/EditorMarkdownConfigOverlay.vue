@@ -112,7 +112,6 @@
                 min="1"
                 max="8"
                 style="width: 100px"
-                outlined
                 v-model="state.config.tabWidth"
                 dense
                 :aria-label="t(`admin.editors.markdown.tabWidth`)" />
@@ -128,7 +127,6 @@
             <w-item-section avatar>
               <w-select
                 style="width: 200px"
-                outlined
                 v-model="state.config.inlineMath"
                 :options="inlineMathEngines"
                 emit-value
@@ -199,7 +197,6 @@
               <w-item-section avatar>
                 <w-select
                   style="width: 200px"
-                  outlined
                   v-model="state.config.quotes"
                   :options="quoteStyles"
                   emit-value
@@ -251,6 +248,7 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import { apiFailureMessage } from '@/helpers/apiError'
 import { computed, onMounted, reactive } from 'vue'
 
 import { loading } from '@/composables/loading'
@@ -270,7 +268,7 @@ const siteStore = useSiteStore()
 
 // I18N
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 // DATA
 
@@ -359,7 +357,12 @@ async function save() {
     }).json()
     if (!resp?.ok) {
       throw new Error(
-        t(`admin.editors.markdown.${resp?.error}`, resp?.message || 'An unexpected error occured.')
+        apiFailureMessage(resp, {
+          t,
+          te,
+          prefix: 'admin.editors.markdown',
+          fallback: 'An unexpected error occured.'
+        })
       )
     }
     notify({

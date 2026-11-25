@@ -78,6 +78,9 @@ const EXCLUDED_FROM_META = new Set([
   // -> Not something a version records either: restoring one from before the page was locked must
   //    not unlock it, nor one from before it was unlocked lock it again
   'isEditLocked',
+  // -> Nor this: whether the wiki offers the page as a template is not what the page says, and
+  //    restoring an old version must not take it off the From Template list or put it back on
+  'isTemplate',
   // -> Held in columns of their own
   'locale',
   'path',
@@ -553,6 +556,58 @@ class PageHistory {
         email: row.authorEmail ?? ''
       }
     }))
+  }
+
+  /**
+   * Whether the recycle bin holds a page that was at this path, or anywhere under it, when it was
+   * deleted.
+   *
+   * Asked of a feedback board about to arrive at the path: a page in the bin has its page rules
+   * resolved where it was (`delete:pages` there opens it), which under a board is the board.
+   * Matched as `listDeleted` matches — the newest version per page, across every locale, then
+   * filtered — and the prefix compared literally rather than with `LIKE`, where `_` is a wildcard.
+   *
+   * @param path Slash-separated path, without leading or trailing slashes
+   */
+  async hasDeletedAtOrUnder(siteId: string, locale: string, path: string): Promise<boolean> {
+    const latest = WIKI.db
+      .selectDistinctOn([pageHistoryTable.pageId], {
+        action: pageHistoryTable.action,
+        locale: pageHistoryTable.locale,
+        path: pageHistoryTable.path
+      })
+      .from(pageHistoryTable)
+      .where(
+        and(
+          eq(pageHistoryTable.siteId, siteId),
+          notExists(
+            WIKI.db
+              .select({ id: pagesTable.id })
+              .from(pagesTable)
+              .where(eq(pagesTable.id, pageHistoryTable.pageId))
+          )
+        )
+      )
+      .orderBy(
+        pageHistoryTable.pageId,
+        desc(pageHistoryTable.versionDate),
+        desc(pageHistoryTable.id)
+      )
+      .as('latest')
+
+    const prefix = `${path}/`
+    const rows = await WIKI.db
+      .select({ action: latest.action })
+      .from(latest)
+      .where(
+        and(
+          eq(latest.action, 'deleted'),
+          eq(latest.locale, locale),
+          sql`(${latest.path} = ${path} OR left(${latest.path}, ${prefix.length}) = ${prefix})`
+        )
+      )
+      .limit(1)
+    return rows.length > 0
   }
 
   /**
