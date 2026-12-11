@@ -455,6 +455,44 @@ export const commentAnnotations = pgTable(
   (table) => [index('commentAnnotations_commentId_idx').on(table.commentId, table.position)]
 )
 
+// CSP REPORTS -------------------------
+/**
+ * What browsers reported the Content-Security-Policy blocking (or, in report-only mode, would have
+ * blocked) — the list under Admin → Security that shows what a policy breaks before it is enforced.
+ *
+ * One row per kind of violation rather than per report: a blocked tracker is reported on every page
+ * view, and what an administrator needs is that it happens, how often and where last. The endpoint
+ * is open to anybody (`controllers/csp.ts`), so the table is bounded — `models/cspReports.ts` keeps a
+ * fixed number of rows and forgets old ones — and nothing in it is more than a browser's say-so.
+ */
+export const cspReports = pgTable(
+  'cspReports',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    /** The directive that blocked it, e.g. `script-src-elem`. */
+    directive: varchar({ length: 64 }).notNull(),
+    /**
+     * What was blocked: an origin (`https://cdn.example.com`), or what the browser names instead of
+     * a URL — `inline`, `eval`, `data`, `blob`, `wasm-eval`, `trusted-types-sink`.
+     */
+    blocked: varchar({ length: 255 }).notNull(),
+    /** `enforce` when it was blocked, `report` when a report-only policy would have blocked it. */
+    disposition: varchar({ length: 16 }).notNull(),
+    /** The page it last happened on, without its query string. */
+    documentUrl: varchar({ length: 1024 }).notNull().default(''),
+    /** The script that tried, when the browser says, without its query string. */
+    sourceFile: varchar({ length: 1024 }).notNull().default(''),
+    lineNumber: integer(),
+    count: integer().notNull().default(1),
+    firstSeenAt: timestamp().notNull().defaultNow(),
+    lastSeenAt: timestamp().notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex('cspReports_kind_idx').on(table.directive, table.blocked, table.disposition),
+    index('cspReports_lastSeenAt_idx').on(table.lastSeenAt)
+  ]
+)
+
 // FEEDBACK STATUSES -------------------
 /**
  * Where an idea on a feedback board stands: Open, Under Review, Planned, In Progress, Completed or
@@ -679,7 +717,7 @@ export const icons = pgTable(
 // IMPORT SESSIONS ---------------------
 /**
  * One run of **Administration → Utilities → Import from Wiki.js 2.x** (or **Import from Confluence**,
- * **Import from DokuWiki** or **Import from XWiki**), from the moment the operator
+ * **Import from DokuWiki**, **Import from XWiki** or **Import from MediaWiki**), from the moment the operator
  * presses Start until the package has been walked.
  *
  * A row rather than memory, for two reasons that both come from the import living in a browser tab:
@@ -709,8 +747,9 @@ export const importSessions = pgTable(
     /**
      * `wikijs2` (`manifest.source.kind` of a `.wkbackup`), `confluence` for a Confluence backup the
      * browser reads itself — whose streams `models/importConfluence.ts` writes — `dokuwiki` for a
-     * DokuWiki data directory read the same way, written by `models/importDokuwiki.ts`, or `xwiki` for
-     * an XWiki XAR, written by `models/importXwiki.ts`.
+     * DokuWiki data directory read the same way, written by `models/importDokuwiki.ts`, `xwiki` for
+     * an XWiki XAR, written by `models/importXwiki.ts`, or `mediawiki` for a MediaWiki XML dump,
+     * written by `models/importMediawiki.ts`.
      */
     source: varchar({ length: 32 }).notNull(),
     /** `[{ sourceId, siteId }]` — each package site paired with the target site it lands in. */
@@ -728,6 +767,13 @@ export const importSessions = pgTable(
      * the alternative is a wiki nobody can edit visually again.
      */
     htmlConversion: varchar({ length: 16 }).notNull().default('markdown'),
+    /**
+     * The editor an imported wiki files its converted pages under: `visual` or `markdown`. Both
+     * store the same markdown and render it through the same pipeline, so it decides only which
+     * editor opens the page. Always `markdown` when `htmlConversion` is `html`, since the visual
+     * editor cannot hold raw HTML.
+     */
+    editor: varchar({ length: 16 }).notNull().default('visual'),
     state: importSessionStateEnum().notNull().default('open'),
     /** `{ <stream>: <records written> }`, which is what a resumed tab reads to find its place. */
     progress: jsonb().notNull().default({}),
@@ -782,11 +828,12 @@ export const importIdMap = pgTable(
  * What an import's records refer to each other by, when that is not an id of this wiki.
  *
  * Written by **Import from Confluence** (`models/importConfluence.ts`), **Import from DokuWiki**
- * (`models/importDokuwiki.ts`) and **Import from XWiki** (`models/importXwiki.ts`). A Confluence body names a page by its space and title, an attachment
+ * (`models/importDokuwiki.ts`), **Import from XWiki** (`models/importXwiki.ts`) and **Import from MediaWiki** (`models/importMediawiki.ts`). A Confluence body names a page by its space and title, an attachment
  * by its file name, a person by their account id, and its inline comments are anchored by a marker
  * inside a page body that the comments stream never sees; a DokuWiki body names a page or a file by
  * an id relative to its own namespace; an XWiki body names a document by a reference that may have to
- * be tried as several documents in turn. `importIdMap` cannot hold any of that: its target is a row id here, and these answers are a path, a
+ * be tried as several documents in turn; a MediaWiki body names a page by its title, which may be a
+ * redirect to another. `importIdMap` cannot hold any of that: its target is a row id here, and these answers are a path, a
  * display name, a described passage.
  *
  * The browser uploads the whole index before the first page, since a link points forward as often as
@@ -1879,6 +1926,10 @@ export const storageOutbox = pgTable(
     // -> Not a foreign key: a commit made after the account is gone still happened, and falls back to
     //    the target's default author
     actorId: uuid(),
+    // -> The changes one piece of work made together — a run of Check and Fix Content — which the
+    //    sync publishes as ONE commit rather than one per change. Null for an ordinary save. See
+    //    `storage.inBatch`
+    batchId: uuid(),
     createdAt: timestamp().notNull().defaultNow()
   },
   (table) => [
@@ -1976,7 +2027,14 @@ export const tree = pgTable(
     index('tree_navigationMode_idx').on(table.navigationMode),
     index('tree_navigationId_idx').on(table.navigationId),
     index('tree_tags_idx').using('gin', table.tags),
-    index('tree_siteId_idx').on(table.siteId)
+    index('tree_siteId_idx').on(table.siteId),
+    // -> One folder per path. Requests writing into a folder that does not exist yet each go to create
+    //    it, and a look before the insert cannot stop two of them both finding nothing: this is what
+    //    does, and what `createFolder` inserts against. The path goes in as a digest for the reason
+    //    above — a unique index has to be a btree, and the encoded path can outgrow one.
+    uniqueIndex('tree_folder_path_key')
+      .on(table.siteId, table.locale, sql`md5(${table.folderPath}::text)`, table.fileName)
+      .where(sql`${table.type} = 'folder'`)
   ]
 )
 

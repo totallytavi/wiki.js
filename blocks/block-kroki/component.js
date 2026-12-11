@@ -12,6 +12,9 @@ const DEFAULT_SERVER = 'https://kroki.io'
  * language has to be named alongside the source — the same text is a valid diagram in more than one
  * of these. `diagramsnet` is the one Kroki documents that is left out: the public server answers 503
  * for it.
+ *
+ * `KROKI_TYPES` in the backend's `helpers/contentFixes.ts` is a copy, for converting 2.x Kroki fences
+ * into this block: a type added here goes there too.
  */
 const TYPES = [
   'actdiag',
@@ -106,6 +109,12 @@ digraph G {
       single fence is parsed as an atom there, so there is no caret to put inside it.
     */
     contentEditor: 'code',
+    /*
+      What the block loads from outside the wiki, added to the Content-Security-Policy of a site
+      that has it switched on. `{{origin:prop}}` is the origin of that prop as the site sets it.
+    */
+    // -> The server renders the diagram: fetched as SVG, shown as an image
+    csp: { 'connect-src': ['{{origin:server}}'], 'img-src': ['{{origin:server}}'] },
     props: [
       {
         name: 'type',

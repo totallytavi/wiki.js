@@ -296,7 +296,8 @@ class Sites {
           deleteOrphanedMenus: true,
           includeStorageOperations: true,
           showParentLink: true,
-          showFolderPages: true
+          showFolderPages: true,
+          truncateItems: false
         },
         assets: {
           logo: false,
@@ -322,6 +323,8 @@ class Sites {
           showPrintBtn: true,
           showPageProgress: true,
           pageTransitions: true,
+          underlineLinks: false,
+          collapseHeaderOnScroll: false,
           baseFont: 'roboto',
           contentFont: 'roboto'
         },
@@ -366,6 +369,7 @@ class Sites {
             isActive: true,
             config: {
               allowHTML: true,
+              cjkFriendly: true,
               lineBreaks: true,
               linkify: true,
               multimdTable: true,
@@ -777,7 +781,8 @@ class Sites {
           deleteOrphanedMenus: true,
           includeStorageOperations: true,
           showParentLink: true,
-          showFolderPages: true
+          showFolderPages: true,
+          truncateItems: false
         },
         assets: {
           logo: false,
@@ -826,6 +831,7 @@ class Sites {
             isActive: true,
             config: {
               allowHTML: true,
+              cjkFriendly: true,
               lineBreaks: true,
               linkify: true,
               multimdTable: true,
@@ -876,6 +882,8 @@ class Sites {
           showPrintBtn: true,
           showPageProgress: true,
           pageTransitions: true,
+          underlineLinks: false,
+          collapseHeaderOnScroll: false,
           baseFont: 'roboto',
           contentFont: 'roboto'
         },

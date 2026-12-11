@@ -34,6 +34,8 @@
 */
 
 @use 'palette' as *;
+/* -> For its mixins. `app.scss` has already loaded it, and Sass emits a module's CSS only once */
+@use 'page-contents' as contents;
 
 .page-contents.is-asciidoc {
   /* -- Wrappers ---------------------------------------------------------------- */
@@ -94,6 +96,23 @@
   > :last-child > :last-child,
   > :last-child > :last-child > :last-child {
     margin-bottom: 0;
+  }
+
+  /*
+    And a column's edges, for the same reason: `_page-contents.scss` lines columns up by zeroing the
+    outer margins of each one's first and last block, which here sit a wrapper or two further in.
+  */
+  .column {
+    > :first-child,
+    > :first-child > :first-child,
+    > :first-child > :first-child > :first-child {
+      margin-top: 0;
+    }
+    > :last-child,
+    > :last-child > :last-child,
+    > :last-child > :last-child > :last-child {
+      margin-bottom: 0;
+    }
   }
 
   /* -- Block titles ------------------------------------------------------------ */
@@ -415,7 +434,7 @@
 
   /* -> `stretch` is the default and means the full column width; `fit-content` is the other */
   table.stretch {
-    width: 100%;
+    @include contents.full-width-table;
   }
 
   /* -> Per-cell alignment, which AsciiDoc spells in the column spec (`[cols="<,^,>"]`) */
@@ -452,7 +471,8 @@
   }
 
   /* -> `[grid=none]` and `[frame=none]`, which are a request to draw the data without the ruling */
-  table.grid-none > * > tr > * {
+  table.grid-none > * > tr > *,
+  table.grid-none > * > tr::after {
     border-inline-end: 0;
     border-bottom: 0;
   }

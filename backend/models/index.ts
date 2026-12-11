@@ -7,6 +7,8 @@ import { authentication } from './authentication.ts'
 import { blocks } from './blocks.ts'
 import { blogs } from './blogs.ts'
 import { comments } from './comments.ts'
+import { cspReports } from './cspReports.ts'
+import { contentFixes } from './contentFixes.ts'
 import { extensions } from './extensions.ts'
 import { feedback } from './feedback.ts'
 import { flags } from './flags.ts'
@@ -19,6 +21,7 @@ import { hedgedocImporter } from './importHedgedoc.ts'
 import { confluenceImporter } from './importConfluence.ts'
 import { dokuwikiImporter } from './importDokuwiki.ts'
 import { xwikiImporter } from './importXwiki.ts'
+import { mediawikiImporter } from './importMediawiki.ts'
 import { jobs } from './jobs.ts'
 import { liveNotes } from './liveNotes.ts'
 import { locales } from './locales.ts'
@@ -63,6 +66,8 @@ export default {
   blocks,
   blogs,
   comments,
+  cspReports,
+  contentFixes,
   extensions,
   feedback,
   flags,
@@ -75,6 +80,7 @@ export default {
   confluenceImporter,
   dokuwikiImporter,
   xwikiImporter,
+  mediawikiImporter,
   jobs,
   liveNotes,
   locales,

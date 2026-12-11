@@ -20,9 +20,26 @@
         <blueprint-icon icon="parchment" />
         <w-item-section class="pr-2">{{ t('common.header.glossary') }}</w-item-section>
       </w-item>
+      <!--
+        -> The notes this browser opened recently (`/_notes`), for whoever may open notes here: the
+           site has them and this session holds `read:notes`. The header asks that answer at boot
+           (`liveNoteStore.ensureAccess` in `HeaderNav`), which is the only place this menu is mounted.
+      -->
+      <w-item v-if="liveNoteStore.canRead" clickable to="/_notes" @click="emit('navigate')">
+        <blueprint-icon icon="note" />
+        <w-item-section class="pr-2">{{ t('common.header.notes') }}</w-item-section>
+      </w-item>
       <w-item clickable to="/_tags" @click="emit('navigate')">
         <blueprint-icon icon="tags" />
         <w-item-section class="pr-2">{{ t('tags.title') }}</w-item-section>
+      </w-item>
+      <!--
+        -> For everyone, as Tags is: the tools run in the browser and need nothing of the wiki. The
+           one that does (broken links) is listed only to an account, and answered by the server.
+      -->
+      <w-item clickable @click="openTools">
+        <blueprint-icon icon="administrative-tools" />
+        <w-item-section class="pr-2">{{ t('tools.title') }}</w-item-section>
       </w-item>
     </w-list>
   </w-menu>
@@ -33,11 +50,13 @@ import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useGlossaryStore } from '@/stores/glossary'
+import { useLiveNoteStore } from '@/stores/liveNote'
 import { useSiteStore } from '@/stores/site'
 import { useUserStore } from '@/stores/user'
 
 /**
- * The header's Library menu: the File Manager, the Glossary and the Tags page.
+ * The header's Library menu: the File Manager, the Glossary, recent live notes, the Tags page and
+ * the Tools overlay.
  *
  * Its own component, like `PageNewMenu`, because it is opened from two places -- the folder button on
  * a wide header, and a submenu of the overflow menu below 900px. `navigate` is emitted as a row acts,
@@ -51,6 +70,7 @@ const emit = defineEmits(['navigate'])
 // STORES
 
 const glossaryStore = useGlossaryStore()
+const liveNoteStore = useLiveNoteStore()
 const siteStore = useSiteStore()
 const userStore = useUserStore()
 
@@ -89,5 +109,10 @@ function openFileManager() {
 function openGlossary() {
   emit('navigate')
   siteStore.openGlossary()
+}
+
+function openTools() {
+  emit('navigate')
+  siteStore.openTools()
 }
 </script>

@@ -23,6 +23,22 @@ const MIN_WIDTH = 3
 /** Cycled through by the editor's per-column button, in this order. */
 export const ALIGNMENTS = ['left', 'center', 'right']
 
+/*
+  The classes a table can be styled with, and what each one does to it: the Styling menu of the table
+  editor overlay and of the visual editor's table bar both list these. Every one of them is defined in
+  `css/_page-contents.scss` -- this list is the UI for those rules, so a class added there needs a line
+  here to be reachable, and a line here naming a class that is not there does nothing at all.
+
+  A class an author wrote by hand that is not in this list is left alone rather than stripped: it stays
+  with the table and goes back out with it, it simply has no box of its own to tick.
+*/
+export const TABLE_STYLE_CLASSES = [
+  { value: 'table-vertical-middle', label: 'editor.tableEditor.styleVerticalMiddle' },
+  { value: 'table-leading-col', label: 'editor.tableEditor.styleLeadingCol' },
+  { value: 'table-code-nohighlight', label: 'editor.tableEditor.styleCodeNoHighlight' },
+  { value: 'table-full-width', label: 'editor.tableEditor.styleFullWidth' }
+]
+
 /** A delimiter row's cell, and nothing else: dashes, with a colon at either end or both. */
 const DELIMITER_CELL = /^:?-+:?$/
 
@@ -38,6 +54,10 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/
 /**
  * A `markdown-it-attrs` line: `{.some-class}` under a block, which is how a table carries the classes
  * the content stylesheet styles it by. It belongs to the table above it, so it belongs to the table.
+ *
+ * It sits directly under the last row or after one blank line, and `markdown-it-attrs` gives it to the
+ * table either way. Which of the two is written depends on how the site reads tables -- see
+ * `buildTable` -- and both are read, so a table keeps its line in whichever place it was written.
  */
 const ATTRS_LINE = /^ {0,3}\{([^}]*)\}\s*$/
 
@@ -64,10 +84,14 @@ export function escapeCell(value) {
  * `classes` and `otherAttrs` become the `markdown-it-attrs` line under the table, if either holds
  * anything. `otherAttrs` is whatever the author had in there that is not a class -- an `#id`, say -- kept
  * verbatim so that reading a table and writing it back does not quietly drop half of its attributes.
+ *
+ * `multimdTable` is the site's MultiMarkdown Table option, which decides where that line goes: directly
+ * under the last row with it on, and after a blank line with it off, where tables are GFM and a line
+ * directly under one is one more row of it.
  */
 export function buildTable(
   { align, rows, headerless = false, classes = [], otherAttrs = [] },
-  { compact = true } = {}
+  { compact = true, multimdTable = true } = {}
 ) {
   const cells = rows.map((row) => align.map((_, colIndex) => escapeCell(row[colIndex])))
   const widths = align.map((_, colIndex) =>
@@ -94,8 +118,10 @@ export function buildTable(
     : [line(cells[0]), line(delimiters), ...cells.slice(1).map((row) => line(row))]
 
   const attrs = [...classes.map((name) => `.${name}`), ...otherAttrs]
-  // -> Directly under the last row, with no blank line: that is the only place it attaches to the table
-  return (attrs.length > 0 ? [...body, `{${attrs.join(' ')}}`] : body).join('\n')
+  if (attrs.length === 0) {
+    return body.join('\n')
+  }
+  return [...body, ...(multimdTable ? [] : ['']), `{${attrs.join(' ')}}`].join('\n')
 }
 
 /**
@@ -291,12 +317,14 @@ export function findEditableTables(text) {
     }
     const bodyEnd = last
     /*
-      A `{.class}` line under the last row is part of the table as far as anyone editing it is concerned:
-      it is where the table's styling lives, and leaving it out of the range would have an update write a
-      second one under the first.
+      A `{.class}` line under the last row, or after a blank line under it, is part of the table as far
+      as anyone editing it is concerned: it is where the table's styling lives, and leaving it out of the
+      range would have an update write a second one under the first.
     */
     if (ATTRS_LINE.test(lines[last + 1] ?? '')) {
       last++
+    } else if ((lines[last + 1] ?? '').trim() === '' && ATTRS_LINE.test(lines[last + 2] ?? '')) {
+      last += 2
     }
     // -> Whatever this block turns out to be, no line of it starts another table
     index = last
@@ -324,16 +352,24 @@ export function findEditableTables(text) {
 
 /**
  * A table's lines as the two quick actions below need them: which line is the delimiter row, and where
- * the rows end -- before the `{.class}` line, if the table has one, which is not a row.
+ * the rows end -- before the `{.class}` line, if the table has one, and the blank line above it, neither
+ * of which is a row.
  *
  * @param {string} source A table's source, from `findEditableTables`.
  */
 function tableLayout(source) {
   const lines = source.split('\n')
+  let lastRow = lines.length - 1
+  if (ATTRS_LINE.test(lines[lastRow] ?? '')) {
+    lastRow--
+    if ((lines[lastRow] ?? '').trim() === '') {
+      lastRow--
+    }
+  }
   return {
     lines,
     delimiterAt: parseDelimiters(lines[0]) ? 0 : 1,
-    lastRow: ATTRS_LINE.test(lines.at(-1) ?? '') ? lines.length - 2 : lines.length - 1,
+    lastRow,
     columns: parseTable(source).align.length
   }
 }

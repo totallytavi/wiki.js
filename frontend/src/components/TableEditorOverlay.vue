@@ -110,7 +110,7 @@
             <w-menu anchor="bottom left" self="top left" :offset="[0, 4]">
               <div class="flex flex-col gap-3 p-4">
                 <w-checkbox
-                  v-for="option of STYLE_CLASSES"
+                  v-for="option of TABLE_STYLE_CLASSES"
                   :key="option.value"
                   v-model="state.classes"
                   :val="option.value"
@@ -244,8 +244,9 @@
 import { computed, onBeforeUnmount, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { ALIGNMENTS, buildTable, parseTable } from '@/helpers/markdownTable'
+import { ALIGNMENTS, TABLE_STYLE_CLASSES, buildTable, parseTable } from '@/helpers/markdownTable'
 
+import { useEditorStore } from '@/stores/editor'
 import { useSiteStore } from '@/stores/site'
 
 /**
@@ -265,6 +266,7 @@ import { useSiteStore } from '@/stores/site'
 
 // STORES
 
+const editorStore = useEditorStore()
 const siteStore = useSiteStore()
 
 // I18N
@@ -276,20 +278,6 @@ const ALIGN_ICONS = {
   center: 'mdi:format-align-center',
   right: 'mdi:format-align-right'
 }
-
-/*
-  The classes the Styling menu offers, and what each one does to a table. Every one of them is defined in
-  `css/_page-contents.scss` -- this list is the UI for those rules, so a class added there needs a line
-  here to be reachable, and a line here naming a class that is not there does nothing at all.
-
-  A class an author wrote by hand that is not in this list is left alone rather than stripped: it stays in
-  `state.classes` and goes back out with the table, it simply has no box of its own to tick.
-*/
-const STYLE_CLASSES = [
-  { value: 'table-vertical-middle', label: 'editor.tableEditor.styleVerticalMiddle' },
-  { value: 'table-leading-col', label: 'editor.tableEditor.styleLeadingCol' },
-  { value: 'table-code-nohighlight', label: 'editor.tableEditor.styleCodeNoHighlight' }
-]
 
 /* -> Spelled out rather than built from the value: a key assembled at runtime is invisible to the
       translation tooling, the same way a concatenated icon name is invisible to the icon scanner. */
@@ -344,8 +332,14 @@ const rowOffset = computed(() => (state.headerless ? 0 : 1))
 const bodyRows = computed(() => state.rows.slice(rowOffset.value))
 
 /* -> Written by `helpers/markdownTable`, which is also what read the table being edited: the two
-      directions have to agree, or reopening a table would reformat it */
-const markdown = computed(() => buildTable(state, { compact: state.compact }))
+      directions have to agree, or reopening a table would reformat it. The site's MultiMarkdown Table
+      option decides where the `{.class}` line can go without becoming a row */
+const markdown = computed(() =>
+  buildTable(state, {
+    compact: state.compact,
+    multimdTable: Boolean(editorStore.editors.markdown?.multimdTable)
+  })
+)
 
 const submitLabel = computed(() =>
   state.replace ? 'common.actions.update' : 'common.actions.insert'

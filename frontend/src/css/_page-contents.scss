@@ -42,6 +42,55 @@
 */
 @use 'palette' as *;
 
+/*
+  A table that spans the column regardless of how little it holds -- markdown's `{.table-full-width}`,
+  and AsciiDoc's `stretch`, which is that syntax's default (`_page-contents-asciidoc.scss`).
+
+  `width: 100%` alone only widens the scrolling block that `table` is made into below: the grid inside
+  is an anonymous table, which nothing can address and which still shrinks to fit, so the border would
+  stretch and the columns would not. `display: table` would stretch them, but a table box cannot
+  scroll, and a table too wide for the column would then widen the article instead.
+
+  So each row gets one more cell, a sliver with a percentage width. A percentage column with any width
+  of its own makes the table's preferred width effectively unbounded -- it would need that width
+  divided by 0.01% -- and when the real columns already claim 100% between them, as AsciiDoc's
+  `<colgroup>` does, the sliver is width left over beside them, which does the same. Either way the
+  anonymous table takes all of the space it is given, the real columns share it as they would in a
+  `width: 100%` table (by content, or by their declared percentages), and the minimum width is
+  untouched, so a table that does not fit still scrolls. The sliver has to have width: at zero there is
+  nothing to divide and the table stays narrow -- hence the padding, and the row's own fill and rule,
+  so that the 1px it takes is part of the last column to the eye.
+
+  `:last-child` and `:nth-child` count elements only, so the table rules still see the real last cell.
+*/
+@mixin full-width-table {
+  width: 100%;
+
+  > * > tr::after {
+    content: '';
+    display: table-cell;
+    width: 0.01%;
+    padding: 0 0 0 1px;
+    border-bottom: 1px solid var(--content-rule);
+  }
+
+  > thead > tr::after {
+    border-bottom-color: var(--content-table-head-rule);
+  }
+
+  > tbody > tr::after {
+    background-color: var(--content-table-row);
+  }
+
+  > tbody > tr:nth-child(even)::after {
+    background-color: var(--content-table-row-alt);
+  }
+
+  > tbody:last-child > tr:last-child::after {
+    border-bottom: 0;
+  }
+}
+
 .page-contents {
   /* -- Palette ----------------------------------------------------------------- */
 
@@ -1271,6 +1320,83 @@
   }
 
   // ---------------------------------------------------------------------------
+  // COLUMNS
+  // ---------------------------------------------------------------------------
+
+  /*
+    `::columns` holding `::column` blocks, which `renderers/modules/markdown-it-columns.js` renders
+    as these two plain `<div>`s -- and AsciiDoc's `[.columns]` example block, which
+    `renderers/asciidoc.js` renders the same way. A layout, not a component: this is all of it.
+
+    As many equal tracks as there are columns, each `minmax(0, 1fr)` rather than `1fr`, whose minimum
+    is the content's own: a code block or a table wider than its share would otherwise push its column
+    wider and squeeze the others, where it should scroll inside its own as it does in the article.
+
+    The tracks are implicit, laid out by `grid-auto-flow: column`, so a column added or taken away
+    needs nothing here to change -- and the editor's own wrapper round each column (see
+    `_visual-editor.scss`) is a track the same way the column is on the page.
+  */
+  .columns {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    column-gap: 2rem;
+    margin: 0 0 1.15em;
+
+    /*
+      Stacked on a phone, in source order, which is the order the page reads in anywhere that does not
+      know about columns at all. Side by side, three columns there would be a word or two to a line.
+    */
+    @media (max-width: $breakpoint-xs-max) {
+      grid-auto-flow: row;
+      grid-auto-columns: auto;
+      row-gap: 1.15em;
+    }
+  }
+
+  /*
+    A column's top and bottom are the grid's, not its first and last blocks': without this a column
+    opening with a heading starts a heading's margin lower than the one beside it opening with a
+    paragraph, and the two never line up.
+  */
+  .column {
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  /*
+    The alignment a column's `align` prop names. Inherited by everything in the column, as the author
+    asked -- except code, whose lines are meant to start where they start: a centred listing is not
+    one anybody wants.
+  */
+  .column-align-left {
+    text-align: left;
+  }
+
+  .column-align-center {
+    text-align: center;
+  }
+
+  .column-align-right {
+    text-align: right;
+  }
+
+  /* -> Hyphenated, or a narrow column of justified text opens rivers between its words */
+  .column-align-justify {
+    text-align: justify;
+    hyphens: auto;
+  }
+
+  .column[class*='column-align-'] pre {
+    text-align: start;
+  }
+
+  // ---------------------------------------------------------------------------
   // QUOTES AND ADMONITIONS
   // ---------------------------------------------------------------------------
 
@@ -2054,6 +2180,11 @@
   */
   table.table-vertical-middle > tbody > tr > * {
     vertical-align: middle;
+  }
+
+  /* -> `{.table-full-width}`, on the line under the table. See `full-width-table` for how */
+  table.table-full-width {
+    @include full-width-table;
   }
 
   caption {

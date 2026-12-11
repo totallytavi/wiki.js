@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
+import { useSiteStore } from '@/stores/site'
 import { useUserStore } from '@/stores/user'
 
 /**
@@ -35,7 +36,9 @@ import { useUserStore } from '@/stores/user'
     the page header comes down a size, keeping its description.
 
     And only for a reader who asked for it -- Collapse Header on Scroll, under Accessibility in their
-    profile, off to start with (`userStore.collapseHeaderOnScroll`). On a screen with room to spare, a
+    profile, off to start with (`userStore.collapseHeaderOnScroll`) -- or on a site whose theme turns it
+    on for every reader (`siteStore.theme.collapseHeaderOnScroll`, Admin -> Theme), which the reader's
+    own setting cannot turn back off. On a screen with room to spare, a
     header growing and shrinking at every change of direction is a distraction that buys little, where
     on a phone or a tablet the room it gives back is a third of the screen, so there it is not asked.
 
@@ -97,11 +100,16 @@ const wantsCollapsed = ref(false)
 const holds = reactive(new Set())
 
 /**
- * Whether this size collapses at all -- on a desktop, only by the reader's choice. Read off the store
- * inside the getter, which first runs once the app is mounted: at import time there may not be a pinia
- * to ask yet.
+ * Whether this size collapses at all -- on a desktop, only by the reader's choice or the site's. Read
+ * off the stores inside the getter, which first runs once the app is mounted: at import time there may
+ * not be a pinia to ask yet.
  */
-const isAllowed = computed(() => tier.value !== 'desktop' || useUserStore().collapseHeaderOnScroll)
+const isAllowed = computed(
+  () =>
+    tier.value !== 'desktop' ||
+    useUserStore().collapseHeaderOnScroll ||
+    useSiteStore().theme.collapseHeaderOnScroll
+)
 
 /** Whether the chrome is collapsed: the breadcrumbs away and the page header shrunk. */
 const isCollapsed = computed(() => isAllowed.value && wantsCollapsed.value && holds.size === 0)
@@ -163,6 +171,14 @@ export function trackChromeScroll(getScroller) {
   let travel = 0
   let settleUntil = 0
   let frame = 0
+  /*
+    Whether a finger is on the screen. The chrome does not change while one is: collapsing or bringing
+    it back moves the article by the bars' height, so mid-drag the text under the finger jumped by that
+    much and stopped tracking it -- a reader nudging back a line to re-read it lost the line. Travel
+    still adds up while the finger is down, and is acted on when it lifts (and through any momentum
+    scroll after). A mouse or a trackpad never sets this, and goes on deciding as it scrolls.
+  */
+  let isTouching = false
 
   function set(val) {
     if (wantsCollapsed.value === val) {
@@ -189,16 +205,20 @@ export function trackChromeScroll(getScroller) {
       return
     }
     if (top <= TOP_ZONE) {
-      set(false)
+      if (!isTouching) {
+        set(false)
+      }
       return
     }
-    if (delta === 0) {
+    if (delta !== 0) {
+      if (Math.sign(delta) !== Math.sign(travel)) {
+        travel = 0
+      }
+      travel += delta
+    }
+    if (isTouching) {
       return
     }
-    if (Math.sign(delta) !== Math.sign(travel)) {
-      travel = 0
-    }
-    travel += delta
     if (travel > HIDE_AFTER && max > MIN_OVERFLOW) {
       set(true)
     } else if (travel < -REVEAL_AFTER) {
@@ -212,12 +232,31 @@ export function trackChromeScroll(getScroller) {
     }
   }
 
+  function onTouchStart() {
+    isTouching = true
+  }
+
+  // -> On the window, not the scroller: a touch whose target is re-rendered away mid-drag ends without
+  //    its touchend ever reaching the scroller, and the chrome would stay frozen
+  function onTouchEnd(ev) {
+    if (ev.touches.length > 0 || !isTouching) {
+      return
+    }
+    isTouching = false
+    // -> Decide on what the drag added up to, even when nothing scrolls after the lift
+    onScroll()
+  }
+
   function detach() {
     el?.removeEventListener('scroll', onScroll)
+    el?.removeEventListener('touchstart', onTouchStart)
+    window.removeEventListener('touchend', onTouchEnd)
+    window.removeEventListener('touchcancel', onTouchEnd)
     if (frame) {
       cancelAnimationFrame(frame)
       frame = 0
     }
+    isTouching = false
     el = null
   }
 
@@ -231,6 +270,9 @@ export function trackChromeScroll(getScroller) {
         lastTop = el.scrollTop
         travel = 0
         el.addEventListener('scroll', onScroll, { passive: true })
+        el.addEventListener('touchstart', onTouchStart, { passive: true })
+        window.addEventListener('touchend', onTouchEnd, { passive: true })
+        window.addEventListener('touchcancel', onTouchEnd, { passive: true })
       }
     },
     { immediate: true }

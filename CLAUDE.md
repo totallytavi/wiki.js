@@ -69,13 +69,19 @@ before working in an area — and add to it there, not here:
   `distributing-blocks` (the `.wkblock` package), `emails`, `excalidraw`, `analytics`,
   `live-notes`, `audit-log`, `notifications`, `mcp`, `page-lifecycle`, `page-templates`, `glossary`,
   `feedback-boards`, `metrics`, `icons`, `page-paths` (path segments, the ltree encoding),
-  `personal-access-tokens` (`config.scope`, `requestUser(req)`), `image-editor` (the file
+  `personal-access-tokens` (`config.scope`, `requestUser(req)`), `content-fixes` (Check and Fix
+  Content: the fixes, the browser-driven run, one commit per run), `image-editor` (the file
   manager's image editor and resize), `maintenance` (a site's read-only / restricted mode,
-  `config.maintenance` on routes), `block-config` (an admin's per-site block defaults and locks)
+  `config.maintenance` on routes), `csp` (the Content-Security-Policy and framing headers, the nonce,
+  what features add to the policy), `block-config` (an admin's per-site block defaults and locks)
   `cli` (the management CLI, `backend/cli.ts`), `confluence-import` (Import from Confluence:
   both backup formats, who decides paths and who decides content), `dokuwiki-import` (Import from
-  DokuWiki: the data directory as the source, namespaces as folders) and `xwiki-import` (Import from
-  XWiki: the XAR as the source, spaces as folders, references keyed alike on both sides).
+  DokuWiki: the data directory as the source, namespaces as folders), `xwiki-import` (Import from
+  XWiki: the XAR as the source, spaces as folders, references keyed alike on both sides),
+  `mediawiki-import` (Import from MediaWiki: the XML dump read by offset, never whole, titles keyed
+  alike on both sides), `columns` (a page laid out in columns: MDC and AsciiDoc roles to plain
+  `<div>`s, the Visual editor's nodes, the way back from HTML) and `tools`
+  (the Tools overlay: the catalogue, lazy-loaded tools, the broken link finder).
 - **Procedures** — `.claude/skills/`: `throwaway-instance` boots, scripts and tears down a
   disposable instance.
 
@@ -363,7 +369,7 @@ Consequences worth knowing:
   [Storage targets](.claude/rules/storage.md).
 - **An anonymous request is the guests group**, not an absence of groups: that is how a wiki opens
   reading, and suggesting edits, to the public. Deny guests explicitly where an account is genuinely
-  required (`reviewerFor` in `api/approvals.ts` is the worked example).
+  required (`reviewerScope` in `models/approvals.ts` is the worked example).
 - **Never invent a permission name.** Nothing validates one, so a name that is not on the lists above
   simply never matches: `can('browse:fileman')` and friends silently hid the controls they guarded.
   Adding a genuinely new global permission is allowed but is the maintainer's decision — ask first,

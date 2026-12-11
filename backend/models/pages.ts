@@ -30,6 +30,9 @@ import type { StoragePageContent, StoragePageRef } from './storage.ts'
 import type { PageRatingsCache } from './pageRatings.ts'
 import type { LifecycleBanner } from './pageLifecycle.ts'
 
+/** The database, or a transaction on it — for a write that may have to be part of a bigger one. */
+type Executor = typeof WIKI.db | Parameters<Parameters<typeof WIKI.db.transaction>[0]>[0]
+
 /** What each editor produces, which is what the content column holds. */
 const EDITOR_CONTENT_TYPES: Record<string, string> = {
   markdown: 'markdown',
@@ -1682,10 +1685,17 @@ class Pages {
    * One page at a time rather than in bulk, because the groups they belong to are not the same group
    * and each has to be looked at for whether it still has anybody left in it. A folder move is a rare
    * and deliberate act, so the queries are worth the plainness.
+   *
+   * @param db The transaction the folder is being moved in, so that a move refused partway leaves the
+   *           pages in their groups
    */
-  async detachFromLocaleGroups(siteId: string, ids: string[]): Promise<void> {
+  async detachFromLocaleGroups(
+    siteId: string,
+    ids: string[],
+    db: Executor = WIKI.db
+  ): Promise<void> {
     for (const id of ids) {
-      await this.detachFromLocaleGroup(siteId, id)
+      await this.detachFromLocaleGroup(siteId, id, db)
     }
   }
 
@@ -1696,8 +1706,12 @@ class Pages {
    * translation OF is no longer a question this group answers. Distinct from setting the relations to
    * nothing, which is the group being dissolved by whoever was editing it.
    */
-  private async detachFromLocaleGroup(siteId: string, id: string): Promise<void> {
-    const rows = await WIKI.db
+  private async detachFromLocaleGroup(
+    siteId: string,
+    id: string,
+    db: Executor = WIKI.db
+  ): Promise<void> {
+    const rows = await db
       .select({ localeGroupId: pagesTable.localeGroupId })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.id, id)))
@@ -1706,18 +1720,18 @@ class Pages {
     if (!groupId) {
       return
     }
-    await WIKI.db
+    await db
       .update(pagesTable)
       .set({ localeGroupId: null })
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.id, id)))
     // -> And the group goes with it if this was the last relation anybody had, for the same reason
     //    `applyLocaleRelations` never writes a group of one
-    const remaining = await WIKI.db
+    const remaining = await db
       .select({ id: pagesTable.id })
       .from(pagesTable)
       .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.localeGroupId, groupId)))
     if (remaining.length < 2) {
-      await WIKI.db
+      await db
         .update(pagesTable)
         .set({ localeGroupId: null })
         .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.localeGroupId, groupId)))
@@ -2604,13 +2618,51 @@ class Pages {
   }
 
   /**
+   * Set the table of contents depth of every page of a site at once — an administrator carrying a
+   * new site default over to the pages that already exist, which `buildConfig` only hands to pages
+   * created after it.
+   *
+   * Only the one key of the `config` blob: not a save, so like `setEditLock` it records no version,
+   * moves neither `updatedAt` nor anything a storage target holds (page display options are not part
+   * of what a target stores), and needs no re-render, since the stored `toc` holds every heading and
+   * the depth is applied when the page is shown. Edit-locked pages are left as they are, the same
+   * refusal `assertEditable` gives a single page, taken here as a skip so the rest still go through.
+   *
+   * @returns How many pages were changed, and how many were passed over for being locked
+   */
+  async applyTocDepth(
+    siteId: string,
+    tocDepth: { min: number; max: number }
+  ): Promise<{ updated: number; skippedLocked: number }> {
+    const updated = await WIKI.db
+      .update(pagesTable)
+      .set({
+        config: sql`jsonb_set(${pagesTable.config}, '{tocDepth}', ${JSON.stringify(tocDepth)}::jsonb, true)`
+      })
+      .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.isEditLocked, false)))
+      .returning({ id: pagesTable.id })
+    const [{ count }] = await WIKI.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(pagesTable)
+      .where(and(eq(pagesTable.siteId, siteId), eq(pagesTable.isEditLocked, true)))
+    return { updated: updated.length, skippedLocked: count }
+  }
+
+  /**
    * Update a page. Only the fields present in the patch are touched.
+   *
+   * @param options.renderPermissions What the render may carry, in place of what the actor may put in
+   *   this page. For a save made on the page's behalf rather than as its author's own writing — Check
+   *   and Fix Content rewrites the syntax of somebody else's page and renders it again, and a render
+   *   sanitized against an administrator's permissions would bring back every embed the sanitizer once
+   *   took out of it. See `rendering.inheritedPermissions`.
    */
   async updatePage(
     siteId: string,
     id: string,
     patch: Partial<PageInput>,
-    actor: PageActor
+    actor: PageActor,
+    options: { renderPermissions?: RenderPermissions } = {}
   ): Promise<PageChange | null> {
     const results = await WIKI.db
       .select()
@@ -2710,7 +2762,7 @@ class Pages {
       Against the page as it stands, which is also what the route's own `write:pages` check asks
       about: a save never moves a page, and a retag it carries is its own permission (`write:tags`).
     */
-    const allowed = renderPermissionsFor(actor, existing)
+    const allowed = options.renderPermissions ?? renderPermissionsFor(actor, existing)
 
     // -> A render only means anything next to the content it came from, so the two move together
     let renderHrefs: string[] | undefined
@@ -4195,11 +4247,15 @@ class Pages {
     // -> A new page has no HTML until something renders it, and an overwritten one still has the HTML
     //    of its previous content. Rendering takes a headless browser this instance may not have. Best
     //    effort: the page is in the wiki either way, and a re-render can be asked for once one is.
-    try {
-      await this.queueRerender(siteId, page.id, actor)
-    } catch (err: any) {
-      WIKI.logger.warn(`Could not queue a render for the imported page ${normalized} [ SKIPPED ]`)
-      WIKI.logger.warn(err.message)
+    //    A page with no body — a redirection, which an import writes by the thousand — has nothing to
+    //    render, and asking only filled the log with a refusal per page.
+    if (!isBodylessEditor(page.editor)) {
+      try {
+        await this.queueRerender(siteId, page.id, actor)
+      } catch (err: any) {
+        WIKI.logger.warn(`Could not queue a render for the imported page ${normalized} [ SKIPPED ]`)
+        WIKI.logger.warn(err.message)
+      }
     }
 
     return page

@@ -513,6 +513,10 @@ import LoadingGeneric from '@/components/LoadingGeneric.vue'
 //    around them is already on screen while the chunk is fetched, so without one the panel is empty
 //    until it arrives and then fills in all at once
 const overlays = {
+  CheckFixContentOverlay: defineAsyncComponent({
+    loader: () => import('../components/CheckFixContentOverlay.vue'),
+    loadingComponent: LoadingGeneric
+  }),
   EditorAsciidocConfig: defineAsyncComponent({
     loader: () => import('../components/EditorAsciidocConfigOverlay.vue'),
     loadingComponent: LoadingGeneric
@@ -539,6 +543,10 @@ const overlays = {
   }),
   ImportHedgedocOverlay: defineAsyncComponent({
     loader: () => import('../components/ImportHedgedocOverlay.vue'),
+    loadingComponent: LoadingGeneric
+  }),
+  ImportMediawikiOverlay: defineAsyncComponent({
+    loader: () => import('../components/ImportMediawikiOverlay.vue'),
     loadingComponent: LoadingGeneric
   }),
   ImportWikijs2Overlay: defineAsyncComponent({

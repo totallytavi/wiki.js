@@ -42,8 +42,8 @@
             v-model="state.search"
             type="text"
             class="fileman-search-input"
-            :placeholder="searchPlaceholder"
-            :aria-label="searchPlaceholder"
+            :placeholder="t('fileman.searchFolder')"
+            :aria-label="t('fileman.searchFolder')"
             autocomplete="off"
             @focus="state.searchIsFocused = true"
             @blur="state.searchIsFocused = false" />
@@ -59,8 +59,9 @@
       </w-toolbar>
       <!--
         The same chrome the editing overlays close themselves with -- see `NavEditOverlay`: a flat round
-        help button, then the pushed group. One button in the group here, since there is nothing to save;
-        `push` goes on the buttons, which is where `WBtn` reads it, not on the group.
+        help button, then the pushed group. Close alone in the group, since there is nothing to save --
+        unless the manager is picking a folder, whose Select This Folder joins it; `push` goes on the
+        buttons, which is where `WBtn` reads it, not on the group.
 
         -> No right margin on the last control: the toolbar's own 12px is already close to the 9-10px the
            header leaves above and below.
@@ -80,6 +81,21 @@
           <w-tooltip>{{ t(`common.actions.viewDocs`) }}</w-tooltip>
         </w-btn>
         <w-btn-group>
+          <!--
+            -> A folder picker's answer is the folder being listed rather than a row in it, so it sits in
+               the header beside Close -- as Insert does in the block picker -- not over a selection.
+               Nothing to select while the bin is open: it is not a folder.
+          -->
+          <w-btn
+            v-if="picker && kind === `folder`"
+            push
+            color="positive"
+            text-color="white"
+            :label="t(`fileman.pickThisFolder`)"
+            :aria-label="t(`fileman.pickThisFolder`)"
+            icon="la:check"
+            :disabled="state.isRecycleBin"
+            @click="pickListedFolder" />
           <w-btn
             push
             color="white"
@@ -100,11 +116,7 @@
 
       Narrower while it overlays, so there is a comfortable width of scrim left to tap on.
     -->
-    <w-drawer
-      class="fileman-left"
-      v-model="treeDrawerOpen"
-      :width="isTreeOverlay ? 300 : 350"
-      :inert="state.isGraph">
+    <w-drawer class="fileman-left" v-model="treeDrawerOpen" :width="isTreeOverlay ? 300 : 350">
       <div class="flex h-full flex-col">
         <w-scroll-area
           class="min-h-0 flex-1"
@@ -137,21 +149,6 @@
           </div>
         </w-scroll-area>
         <!--
-          The graph view, pinned with the Recycle Bin for the same reason: it is a way of looking at the
-          whole locale rather than a place in it. Not while inserting -- the editor sent the reader here
-          to pick a file, and the graph has no file to pick.
-        -->
-        <button
-          v-if="!insertMode"
-          type="button"
-          class="fileman-bin w-unstyled"
-          :class="{ 'is-active': state.isGraph }"
-          :aria-pressed="state.isGraph"
-          @click="openGraph">
-          <w-icon name="la:project-diagram" size="sm" />
-          <span class="fileman-bin-label">{{ t('fileman.graph.title') }}</span>
-        </button>
-        <!--
           Pinned under the tree rather than a node in it: it is not a place in the wiki, and it has to
           stay reachable however far the tree has been scrolled or expanded. Signed in only -- the
           permissions that open it cannot be granted to the guests group, so a visitor would only
@@ -170,12 +167,7 @@
         </button>
       </div>
     </w-drawer>
-    <w-drawer
-      class="fileman-right"
-      :model-value="detailsPaneShown"
-      :width="350"
-      side="right"
-      :inert="state.isGraph">
+    <w-drawer class="fileman-right" :model-value="detailsPaneShown" :width="350" side="right">
       <div class="flex h-full flex-col">
         <w-scroll-area
           class="min-h-0 flex-1"
@@ -232,10 +224,11 @@
                 </div>
                 <span v-else>{{ item.value }}</span>
               </div>
-              <template v-if="insertMode">
+              <template v-if="insertMode && !(picker && kind === `folder`)">
                 <w-separator class="my-4" />
                 <w-btn
                   class="w-full"
+                  :disable="!currentFile || !canPick(currentFile)"
                   @click="insertItem()"
                   :label="t(`common.actions.insert`)"
                   color="primary"
@@ -256,7 +249,7 @@
         </div>
       </div>
     </w-drawer>
-    <w-page-container :inert="state.isGraph">
+    <w-page-container>
       <!--
         Tapping this pane puts the tree panel away, which is the "tap outside to dismiss" the drawer's own
         scrim would normally provide. It cannot here: `WDrawer` teleports that scrim to <body> at z-30, and
@@ -459,7 +452,13 @@
               same call on the same selection, in the one place that is always on screen.
             -->
               <w-btn
-                v-if="insertMode && !detailsPaneShown && state.currentFileId"
+                v-if="
+                  insertMode &&
+                  !(picker && kind === `folder`) &&
+                  !detailsPaneShown &&
+                  state.currentFileId
+                "
+                :disable="!currentFile || !canPick(currentFile)"
                 class="ml-2"
                 flat
                 dense
@@ -492,6 +491,7 @@
                     clickable
                     active-class="active"
                     :active="item.versionId === state.binSelectedId"
+                    :class="{ 'is-menu-open': state.openItemMenu === `bin:${item.versionId}` }"
                     @click="state.binSelectedId = item.versionId"
                     @dblclick="viewDeletedPage(item)">
                     <w-item-section class="fileman-filelist-icon" avatar>
@@ -509,14 +509,28 @@
                     <w-item-section class="fileman-filelist-side" side>
                       <div class="text-caption">{{ formatDateTime(item.deletedAt) }}</div>
                     </w-item-section>
+                    <!-- -> The way into the menu below for whoever never thinks to right-click -->
+                    <w-item-section class="fileman-filelist-more" side>
+                      <w-btn
+                        flat
+                        round
+                        dense
+                        icon="la:ellipsis-v"
+                        :aria-label="t(`fileman.moreActions`)"
+                        @click.stop="openItemMenu(`bin:${item.versionId}`, $event)"
+                        @dblclick.stop />
+                    </w-item-section>
                     <!-- RIGHT-CLICK MENU -->
                     <w-menu
+                      :ref="(el) => setItemMenu(`bin:${item.versionId}`, el)"
                       class="translucent-menu"
                       touch-position
                       context-menu
                       auto-close
                       transition-show="jump-down"
-                      transition-hide="jump-up">
+                      transition-hide="jump-up"
+                      @show="state.openItemMenu = `bin:${item.versionId}`"
+                      @hide="state.openItemMenu = null">
                       <w-card class="p-2">
                         <w-list dense style="min-width: 150px">
                           <w-item clickable @click="viewDeletedPage(item)">
@@ -566,7 +580,9 @@
                     :active="item.id === state.currentFileId"
                     :class="{
                       'is-drop-target': item.id === state.dropFolderId,
-                      'is-dragging': item.id === state.dragItem?.id
+                      'is-dragging': item.id === state.dragItem?.id,
+                      'is-unpickable': picker && item.type !== `folder` && !canPick(item),
+                      'is-menu-open': state.openItemMenu === `item:${item.id}`
                     }"
                     draggable="true"
                     @click="selectItem(item)"
@@ -592,19 +608,33 @@
                     <w-item-section class="fileman-filelist-side" side v-if="item.side">
                       <div class="text-caption">{{ item.side }}</div>
                     </w-item-section>
+                    <!-- -> The way into the menu below for whoever never thinks to right-click -->
+                    <w-item-section class="fileman-filelist-more" side>
+                      <w-btn
+                        flat
+                        round
+                        dense
+                        icon="la:ellipsis-v"
+                        :aria-label="t(`fileman.moreActions`)"
+                        @click.stop="openItemMenu(`item:${item.id}`, $event)"
+                        @dblclick.stop />
+                    </w-item-section>
                     <!-- RIGHT-CLICK MENU -->
                     <w-menu
+                      :ref="(el) => setItemMenu(`item:${item.id}`, el)"
                       class="translucent-menu"
                       touch-position
                       context-menu
                       auto-close
                       transition-show="jump-down"
-                      transition-hide="jump-up">
+                      transition-hide="jump-up"
+                      @show="state.openItemMenu = `item:${item.id}`"
+                      @hide="state.openItemMenu = null">
                       <w-card class="p-2">
                         <w-list dense style="min-width: 150px">
                           <w-item
                             clickable
-                            v-if="insertMode && item.type !== `folder`"
+                            v-if="insertMode && canPick(item)"
                             @click="insertItem(item)">
                             <w-item-section side>
                               <w-icon name="la:plus-circle" color="primary" />
@@ -773,7 +803,7 @@
         </div>
       </w-page>
     </w-page-container>
-    <w-footer :inert="state.isGraph">
+    <w-footer>
       <w-bar class="fileman-path">
         <!--
           -> `flex-1` on the path is what puts the counts at the far end: `ms-auto` cannot, because
@@ -792,18 +822,6 @@
         }}</small>
       </w-bar>
     </w-footer>
-    <!--
-      Over everything below the header, rather than in place of the list: the tree, the listing and the
-      details stay mounted underneath, so going back to them is instant and finds them as they were.
-      What it covers is `inert` meanwhile, so the keyboard cannot wander into it.
-    -->
-    <page-graph
-      v-if="state.isGraph"
-      class="fileman-graph"
-      :locale="state.locale"
-      :search="state.search"
-      @close="closeGraph"
-      @open="openGraphPage" />
     <input type="file" ref="fileIpt" multiple @change="uploadNewFiles" style="display: none" />
   </w-layout>
 </template>
@@ -840,7 +858,7 @@ import Fuse from 'fuse.js/basic'
 import NewMenu from './PageNewMenu.vue'
 import Tree from './TreeNav.vue'
 import { apiErrorMessage } from '@/helpers/apiError'
-import { assetUrl } from '@/helpers/assets'
+import { assetUrl, fileAccepted } from '@/helpers/assets'
 import fileTypes from '@/helpers/fileTypes'
 import { folderIconStyle } from '@/helpers/folderColors'
 import { notifyRelinked } from '@/helpers/pageRelink'
@@ -850,9 +868,52 @@ import FolderDeleteDialog from '@/components/FolderDeleteDialog.vue'
 import FolderRenameDialog from '@/components/FolderRenameDialog.vue'
 import LocaleSelectorMenu from '@/components/LocaleSelectorMenu.vue'
 
-// -> d3 and everything else the graph draws with is fetched the first time it is opened, not with the
-//    file manager
-const PageGraph = defineAsyncComponent(() => import('@/components/PageGraph.vue'))
+// PROPS
+
+/*
+  Two ways to be mounted. As THE overlay (`siteStore.openFileManager`), the manager reads what it was
+  asked for from `overlayOpts`, hands a pick to the editor over `EVENT_BUS` and closes the overlay.
+
+  As a PICKER, inside `FilePickerDialog`, it is a dialog stacked over whatever asked -- which may be
+  the overlay itself: the block picker is one, and opening the manager the usual way would replace it
+  and everything filled in on it. So a picker takes its folder as a prop, answers with `pick`, and
+  closes with `close`, and never reads or writes the overlay state, which belongs to whatever is under
+  it.
+
+  A picker answers with one kind of item: a file, and only one its `accept` takes, a page, or a folder
+  (`canPick`). A folder is picked by opening it and choosing Select This Folder, or from its own
+  right-click menu -- a double-click opens one, as everywhere else -- and the site root is a folder like
+  any other, one with an empty `fileName`. The answer carries the locale it was picked in, which a
+  path alone does not say.
+*/
+const props = defineProps({
+  picker: {
+    type: Boolean,
+    default: false
+  },
+  /** A picker's starting folder, as `openFileManager`'s `folderPath` -- null for the default. */
+  startFolder: {
+    type: String,
+    default: null
+  },
+  /** What a picker answers with: `asset` for a file, `page` for a page, `folder` for a folder. */
+  kind: {
+    type: String,
+    default: 'asset'
+  },
+  /** The locale a picker opens on, when it is one this site has. Null for the default. */
+  startLocale: {
+    type: String,
+    default: null
+  },
+  /** A picker's `accept` list, as a `file` block prop declares one -- see `fileAccepted`. */
+  accept: {
+    type: String,
+    default: null
+  }
+})
+
+const emit = defineEmits(['pick', 'close'])
 
 // COMPOSABLES
 
@@ -962,11 +1023,8 @@ const state = reactive({
   binItems: [],
   /** Keyed by the deletion's version id, which is what every action on a bin entry works from. */
   binSelectedId: null,
-  /**
-   * Whether the graph view covers the manager. Independent of `isRecycleBin`: it goes over whichever
-   * of the two was showing, and closing it comes back to that.
-   */
-  isGraph: false,
+  /** The row whose menu is open, so its "more" button stays shown while the pointer is on the menu */
+  openItemMenu: null,
   /** The listing entry being dragged, from its `dragstart` to its `dragend`. */
   dragItem: null,
   /** The folder row in the listing a drag would drop into, which is what lights it up. */
@@ -1016,7 +1074,12 @@ const treeComp = ref(null)
 
 // COMPUTED
 
-const insertMode = computed(() => siteStore.overlayOpts?.insertMode ?? false)
+const insertMode = computed(() => props.picker || (siteStore.overlayOpts?.insertMode ?? false))
+
+/** The folder whoever opened the manager asked for, null when they did not ask. */
+const askedFolder = computed(() =>
+  props.picker ? props.startFolder : (siteStore.overlayOpts?.folderPath ?? null)
+)
 
 /**
  * Whether the folder tree is a panel over the list rather than a column beside it.
@@ -1060,11 +1123,6 @@ const folderPath = computed(() => {
 })
 
 const usePathTitle = computed(() => state.displayMode === 'path')
-
-/** The search field finds nodes in the graph while it is open, and filters the folder otherwise. */
-const searchPlaceholder = computed(() =>
-  state.isGraph ? t('fileman.graph.search') : t('fileman.searchFolder')
-)
 
 const filteredFiles = computed(() => {
   if (state.search) {
@@ -1131,10 +1189,11 @@ const files = computed(() => {
             A page whose content is not an article reads as its own kind of row: a redirection has a
             target, a blog has the posts under it. Looked up by editor, which shares a namespace with
             the file extensions here on purpose -- `folder`, `page` and `redirect` are already in it --
-            so an editor with no icon of its own falls back to the ordinary page.
+            so an editor with no icon of its own falls back to the ordinary page. An idea on a
+            feedback board is its own kind regardless of what editor wrote it.
           */
-          f.icon = fileTypes[f.pageType]?.icon ?? fileTypes.page.icon
-          f.caption = t(`fileman.${f.pageType}PageType`)
+          f.icon = fileTypes[pageKind(f.pageType, f.isFeedbackIdea)]?.icon ?? fileTypes.page.icon
+          f.caption = t(`fileman.${pageKind(f.pageType, f.isFeedbackIdea)}PageType`)
           break
         }
         case 'asset': {
@@ -1175,7 +1234,10 @@ const deletedPageDetails = computed(() => {
   return [
     { label: t('fileman.detailsTitle'), value: item.title },
     { label: t('fileman.detailsPath'), value: `/${item.path}` },
-    { label: t('fileman.detailsPageType'), value: t(`fileman.${item.editor}PageType`) },
+    {
+      label: t('fileman.detailsPageType'),
+      value: t(`fileman.${pageKind(item.editor, item.isFeedbackIdea)}PageType`)
+    },
     { label: t('fileman.detailsDeletedAt'), value: formatDateTime(item.deletedAt) },
     // -> Left out once the account is gone, rather than shown as an empty row
     ...(item.deletedBy?.name
@@ -1226,7 +1288,7 @@ const currentFileDetails = computed(() => {
       }
       items.push({
         label: t('fileman.detailsPageType'),
-        value: t(`fileman.${item.pageType}PageType`)
+        value: t(`fileman.${pageKind(item.pageType, item.isFeedbackIdea)}PageType`)
       })
       items.push({
         label: t('fileman.detailsPageEditor'),
@@ -1309,7 +1371,11 @@ function dismissTreeOverlay(ev) {
 }
 
 function close() {
-  siteStore.overlay = null
+  if (props.picker) {
+    emit('close')
+  } else {
+    siteStore.overlay = null
+  }
 }
 
 /**
@@ -1332,27 +1398,6 @@ function openRecycleBin() {
   state.isRecycleBin = true
   state.binSelectedId = null
   loadRecycleBin()
-}
-
-/*
-  The search is cleared going either way: what was typed to filter a folder means nothing to the
-  graph, and a graph search left behind would silently filter the folder it returns to.
-*/
-function openGraph() {
-  state.treeOpen = false
-  state.search = ''
-  state.isGraph = true
-}
-
-function closeGraph() {
-  state.search = ''
-  state.isGraph = false
-}
-
-/** A page picked in the graph: the same departure as opening one from the list. */
-function openGraphPage({ locale, path }) {
-  router.push(`${siteStore.localeUrlPrefix(locale)}/${path}`)
-  close()
 }
 
 async function loadRecycleBin() {
@@ -1392,13 +1437,74 @@ function formatDateTime(value) {
   return userStore.formatDateTime(t, value)
 }
 
+/** The selected file, page or asset -- what the Insert buttons act on. */
+const currentFile = computed(() => state.fileList.find((f) => f.id === state.currentFileId) ?? null)
+
+/**
+ * Whether an item may be handed back from insert mode. A picker answers with its own `kind` -- a file
+ * its `accept` takes, a page, or a folder; the editors' insert takes a file or a page, a page as a
+ * link, and never a folder.
+ */
+function canPick(item) {
+  if (props.picker) {
+    return item.type === props.kind && (item.type !== 'asset' || fileAccepted(props.accept, item))
+  }
+  return item.type !== 'folder'
+}
+
+/** A folder picker's Select This Folder: the folder being listed, the site root included. */
+function pickListedFolder() {
+  const node = state.currentFolderId ? state.treeNodes[state.currentFolderId] : null
+  // -> A selected folder the tree cache has no path for is not one this can name -- not the root
+  if (state.currentFolderId && !node?.fileName) {
+    return
+  }
+  insertItem({
+    type: 'folder',
+    id: state.currentFolderId,
+    folderPath: node?.folderPath ?? '',
+    fileName: node?.fileName ?? ''
+  })
+}
+
 function insertItem(item) {
   if (!item) {
-    item = state.fileList.find((f) => f.id === state.currentFileId)
+    item = currentFile.value
   }
-  // -> The item's own folder rather than the one selected: a search lists matches from anywhere
-  editorStore.lastInsertFolder = { folderPath: item.folderPath ?? '', locale: state.locale }
-  EVENT_BUS.emit('insertAsset', toRaw(item))
+  /*
+    -> Refused with the manager left open, so the author can pick again: a double-click reaches here
+       for any row, and closing on a wrong pick would send them back through the folders
+  */
+  if (!item || !canPick(item)) {
+    if (item && props.picker) {
+      notify({
+        type: 'warning',
+        message:
+          props.kind === 'folder'
+            ? t('fileman.pickNotFolder')
+            : props.kind === 'page'
+              ? t('fileman.pickNotPage')
+              : item.type === 'asset'
+                ? t('fileman.pickNotAccepted', { accept: props.accept.split(',').join(', ') })
+                : t('fileman.pickNotFile')
+      })
+    }
+    return
+  }
+  // -> The item's own folder rather than the one selected: a search lists matches from anywhere. A
+  //    folder picked is its own.
+  editorStore.lastInsertFolder = {
+    folderPath:
+      item.type === 'folder' && item.fileName
+        ? [item.folderPath, item.fileName].filter(Boolean).join('/')
+        : (item.folderPath ?? ''),
+    locale: state.locale
+  }
+  if (props.picker) {
+    emit('pick', { ...toRaw(item), locale: state.locale })
+  } else {
+    EVENT_BUS.emit('insertAsset', toRaw(item))
+  }
   close()
 }
 
@@ -1506,6 +1612,7 @@ async function loadTree({ parentId = null, parentPath = null, types, initLoad = 
                 type: 'page',
                 title: item.title,
                 pageType: item.editor || 'markdown',
+                isFeedbackIdea: item.isFeedbackIdea ?? false,
                 description: item.description,
                 tags: item.tags ?? [],
                 folderPath: item.folderPath,
@@ -1941,9 +2048,18 @@ function delPage(pageId, pageName) {
 // RECYCLE BIN METHODS
 // --------------------------------------
 
+/**
+ * What kind of page a row is, live or in the bin, for its icon and its type label: the editor's,
+ * except for an idea on a feedback board, which reads as an idea rather than as the markdown page it
+ * is written as.
+ */
+function pageKind(editor, isFeedbackIdea) {
+  return isFeedbackIdea ? 'feedbackIdea' : editor
+}
+
 /** The kind of page a bin entry was, for a page with no icon of its own. */
 function deletedPageTypeIcon(item) {
-  return fileTypes[item.editor]?.icon ?? fileTypes.page.icon
+  return fileTypes[pageKind(item.editor, item.isFeedbackIdea)]?.icon ?? fileTypes.page.icon
 }
 
 /**
@@ -2154,7 +2270,9 @@ async function uploadNewFiles() {
             headers: {
               'content-type': fileToUpload.type || 'application/octet-stream'
             },
-            body: fileToUpload
+            body: fileToUpload,
+            // -> An upload takes as long as the reader's connection does, so nothing on this side gives up on it
+            timeout: false
           }).json()
           // -> The API client does not throw on 400, so a refused file comes back as a parsed error
           if (resp?.ok === false) {
@@ -2203,8 +2321,29 @@ function selectItem(item) {
   }
 }
 
+/*
+  Each row's right-click menu, by row, so that the row's "more" button opens that same menu rather
+  than a copy of it to keep in step. Keyed `item:<id>` in a folder and `bin:<versionId>` in the
+  Recycle Bin, since a row of either may be mounted while the other's are still going.
+*/
+const itemMenus = new Map()
+
+function setItemMenu(key, menu) {
+  if (menu) {
+    itemMenus.set(key, menu)
+  } else {
+    itemMenus.delete(key)
+  }
+}
+
+// -> Under the button, its right edge on the button's: the button is at the end of the row
+function openItemMenu(key, ev) {
+  itemMenus.get(key)?.showFrom(ev.currentTarget, { anchor: 'bottom right', self: 'top right' })
+}
+
 function doubleClickItem(item) {
-  if (insertMode.value) {
+  // -> Never a folder: its first click has already opened it, and a folder is nothing to insert
+  if (insertMode.value && item.type !== 'folder') {
     insertItem(item)
   } else {
     openItem(item)
@@ -2686,16 +2825,16 @@ onMounted(async () => {
     since gone needs no check: no node is found for it and the manager stays at the root.
   */
   const lastInsert =
-    insertMode.value && siteStore.overlayOpts?.folderPath == null
-      ? editorStore.lastInsertFolder
-      : null
+    insertMode.value && askedFolder.value === null ? editorStore.lastInsertFolder : null
   if (lastInsert) {
     state.locale = lastInsert.locale
   }
+  // -> A picker told which locale its value is in opens there, if the site still has it
+  if (props.picker && props.startLocale && siteStore.isActiveLocale(props.startLocale)) {
+    state.locale = props.startLocale
+  }
   const startPath =
-    siteStore.overlayOpts?.folderPath ??
-    lastInsert?.folderPath ??
-    pageStore.path.split('/').slice(0, -1).join('/')
+    askedFolder.value ?? lastInsert?.folderPath ?? pageStore.path.split('/').slice(0, -1).join('/')
   const startParts = startPath ? startPath.split('/') : []
 
   await loadTree({
@@ -2980,17 +3119,6 @@ $fileman-bottom-row-height: 45px;
     }
   }
 
-  /*
-    Placed by grid LINE rather than by area, so it spans the drawers, the page and the footer at once;
-    see `WLayout` for the grid. Above the tree drawer, which is its own stacking context.
-  */
-  &-graph {
-    grid-row: 2 / 4;
-    grid-column: 1 / 4;
-    z-index: 5;
-    min-width: 0;
-  }
-
   &-toolbar-title {
     display: flex;
     align-items: center;
@@ -3079,6 +3207,19 @@ $fileman-bottom-row-height: 45px;
         }
       }
 
+      /*
+        The row whose menu is open keeps its hover tint, so it stays plain which row the menu acts on:
+        the menu's click-away layer covers the list as it opens, and the row loses its `:hover` to it.
+        The same tints `WItem` hovers with; a selected row needs none, its fill already marks it.
+      */
+      &.is-menu-open:not(.active) {
+        background-color: rgba(0, 0, 0, 0.08);
+
+        @at-root .body--dark & {
+          background-color: rgba(255, 255, 255, 0.14);
+        }
+      }
+
       // -> The folder a dragged item would land in, outlined the way the tree outlines one
       &.is-drop-target {
         box-shadow: inset 0 0 0 2px var(--color-primary);
@@ -3087,6 +3228,53 @@ $fileman-bottom-row-height: 45px;
       // -> The row being dragged, faded in place while the chip stands in for it
       &.is-dragging {
         opacity: 0.4;
+      }
+
+      // -> A file a picker will not answer with: still listed, so the folder reads as it is
+      &.is-unpickable {
+        opacity: 0.45;
+      }
+    }
+
+    /*
+      The "more" button, shown on the row under the pointer, on the selected one, on a row holding
+      focus and on the one whose menu is open -- that last because the menu's click-away layer takes
+      the hover off the row the moment it opens, and the button would fade out from under its menu.
+      Faded rather than removed, so that every row keeps the room for it and nothing shifts sideways
+      as the pointer moves down the list. A device that cannot hover shows it on every row.
+    */
+    .fileman-filelist-more {
+      padding-left: 4px;
+
+      /*
+        `round` for its sizing -- a square box with no padding -- but cut to a rounded square, the
+        row's own shape at a smaller radius. Unlayered, so it beats the `rounded-full` utility the
+        prop adds, as `&-locale` above beats `rounded-[3px]`.
+      */
+      > .w-btn {
+        border-radius: 6px;
+        opacity: 0;
+        transition: opacity 0.15s var(--ease-standard);
+      }
+    }
+
+    > .w-item:hover,
+    > .w-item:focus-within,
+    > .w-item.active,
+    > .w-item.is-menu-open {
+      .fileman-filelist-more > .w-btn {
+        opacity: 1;
+      }
+    }
+
+    // -> The row's own ink on a selected row, as its caption has: a side section's grey is lost on primary
+    > .w-item.active .fileman-filelist-more {
+      color: inherit;
+    }
+
+    @media (hover: none) {
+      .fileman-filelist-more > .w-btn {
+        opacity: 1;
       }
     }
 

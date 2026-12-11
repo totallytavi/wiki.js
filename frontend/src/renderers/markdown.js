@@ -13,12 +13,14 @@ import mdMultiTable from 'markdown-it-multimd-table'
 import mdFootnote from 'markdown-it-footnote'
 import mdMdc from 'markdown-it-mdc'
 import mdUnderline from './modules/markdown-it-underline'
+import mdCjkFriendly from './modules/markdown-it-cjk-friendly'
 import mdImsize from './modules/markdown-it-imsize'
 import mdGithubAlerts from './modules/github-alerts'
 import mdBlockquoteAuthor from './modules/blockquote-author'
 import mdWikiLinks from './modules/markdown-it-wikilinks'
 import mdInlineMath from './modules/markdown-it-inline-math'
 import mdInlineBlocks from './modules/markdown-it-inline-blocks'
+import mdColumns from './modules/markdown-it-columns'
 import twemoji from '@twemoji/api'
 
 // -> Relative, like this file's other in-repo imports: it is also reachable from the headless
@@ -415,6 +417,11 @@ export class MarkdownRenderer {
       this.md.use(mdUnderline)
     }
 
+    // -> Emphasis that can end on CJK punctuation, `**漢字：**漢字` -- see the module
+    if (config.cjkFriendly) {
+      this.md.use(mdCjkFriendly)
+    }
+
     // -> MediaWiki's `[[Page Name]]` / `[[Page Name|text]]` -- see the module for where they point
     if (config.wikiLinks) {
       this.md.use(mdWikiLinks)
@@ -434,6 +441,9 @@ export class MarkdownRenderer {
       rule, so it is added after that rule exists.
     */
     this.md.use(mdInlineBlocks)
+
+    // -> `::columns` / `::column{align="…"}`, drawn as plain `<div>`s rather than as elements -- see the module
+    this.md.use(mdColumns)
 
     /*
       MultiMarkdown tables: multi-line cells, `^^` rowspans, and a table with no header row.
